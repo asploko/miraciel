@@ -1,0 +1,63 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach (e.g. v1.2.0)'
+        required: true
+        default: 'v1.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows x64 archive
+        id: package
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $zipName = "miraciel-$tag-windows-x64.zip"
+          $files = @("target/release/miraciel.exe")
+          if (Test-Path "target/release/WebView2Loader.dll") {
+            $files += "target/release/WebView2Loader.dll"
+          }
+          Compress-Archive -Path $files -DestinationPath $zipName -Force
+          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Output "zip=$zipName" >> $env:GITHUB_OUTPUT
+
+      - name: Upload asset to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.package.outputs.tag }}"
+          $zip = "${{ steps.package.outputs.zip }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zip --title "Miraciel $tag" --generate-notes
+          } else {
+            gh release upload $tag $zip --clobber
+          }
